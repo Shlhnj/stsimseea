@@ -1,6 +1,6 @@
 # SEEA-Sim (`stsimseea`)
 
-[![Static Badge](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.21097277-purple)](https://doi.org/10.5281/zenodo.24619871)
+[![Static Badge](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24619871-purple)](https://doi.org/10.5281/zenodo.24619871)
 ![GitHub Release](https://img.shields.io/github/v/release/Shlhnj/stsimseea?color=fff000)
 ![GitHub License](https://img.shields.io/github/license/Shlhnj/stsimseea)
 ![GitHub repo size](https://img.shields.io/github/repo-size/Shlhnj/stsimseea)
