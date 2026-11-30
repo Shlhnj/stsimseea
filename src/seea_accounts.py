@@ -100,6 +100,31 @@ def default_periods(state: pd.DataFrame) -> list[tuple[int, int]]:
     return [(int(state["Timestep"].min()), int(state["Timestep"].max()))]
 
 
+def accounting_periods(custom, timesteps, annual=False):
+    """
+    custom:    (opening, closing) rows of the Accounting Periods table (may be empty).
+    timesteps: timesteps with ST-Sim state output.
+    annual:    the Annual accounts option.
+    Returns (custom periods, annual periods). Annual periods are (t, t+1) from the first
+    year of the run to the year before the last: a closing value at t uses the flows of
+    year t+1 (SEEA EA Annex 10.1), so the last simulated year is kept for valuing the
+    last annual closing. A run of one or two years gives (first, last) as its only
+    annual period. With no custom periods and annual off, the whole run is one period.
+    """
+    ts = sorted(int(t) for t in set(timesteps))
+    custom = sorted({(int(o), int(c)) for o, c in custom})
+    for o, c in custom:
+        if c <= o:
+            raise AccountError(f"Accounting period {o}-{c}: closing must be after opening.")
+    yearly = []
+    if annual and ts:
+        last = ts[-1] - 1 if ts[-1] - ts[0] >= 2 else ts[-1]
+        yearly = [(t, t + 1) for t in range(ts[0], last)]
+    if not custom and not yearly:
+        custom = [(ts[0], ts[-1])]
+    return custom, yearly
+
+
 def _check_timesteps(df: pd.DataFrame, timesteps, name: str):
     have = set(df["Timestep"].unique())
     missing = sorted(t for t in timesteps if t not in have)

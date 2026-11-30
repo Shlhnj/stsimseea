@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<update comment="SEEA-Sim 1.1: Annual accounts option (new Options column)">
+  <action code="Exec" condition="TableExists" criteria="stsimseea_Options">
+    <item>ALTER TABLE stsimseea_Options ADD COLUMN AnnualAccounts INTEGER</item>
+  </action>
+</update>

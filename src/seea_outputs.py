@@ -162,7 +162,9 @@ def _classes(*dfs, cols=("StateClassId",)):
 def write_workbook(path, tables: dict, info: dict):
     """
     tables: name -> long DataFrame as saved to SyncroSim (may be None).
-    info:   scenario, version, iterations, currency, services (Service sheet), periods.
+    info:   scenario, version, iterations, currency, services (Service sheet), periods
+            (custom accounting periods) and annual_periods (Annual accounts option).
+            With both, the annual accounts go in their own '(annual)' sheets.
 
     Sheets in the UN SEEA EA (2024) layout, means over iterations:
       Extent account (Table 4.1 / AI.2), Change matrix (Table 4.2 / AI.3),
@@ -214,42 +216,16 @@ def write_workbook(path, tables: dict, info: dict):
         "Supply tables cover each accounting period: the sum of years opening+1 to closing. 'by year' sheets "
         "show each year. Physical supply is not totalled over services (different units, SEEA EA 2.78).",
         "Ecosystem services are grouped by the Service sheet's Type; units from its Physical Units column.",
+        "Accounting periods: the UN-layout sheets hold the periods of the Accounting Periods table; with the "
+        "Annual accounts option, one period per year of the run is added in the '(annual)' sheets (in the main "
+        "sheets when the table is empty). Values at a date use the flows expected in the next year (SEEA EA "
+        "Annex 10.1), so each closing value equals the next opening value.",
     ]
     for i, n in enumerate(notes, 1):
         about.cell(i, 1, n)
     about.column_dimensions["A"].width = 140
 
-    # Extent account
-    if extent is not None and not extent.empty:
-        sh = _Sheet(wb, "Extent account")
-        for strat, o, c, b in _blocks(extent):
-            sh.table(f"Ecosystem extent account, {o}-{c}{strat} (area units)", "Accounting entries",
-                     classes, template(sa.EXTENT_ENTRIES), _means(b, "Entry", n_it=n_it), total="TOTAL")
-
-    # Change matrix
-    if matrix is not None and not matrix.empty:
-        sh = _Sheet(wb, "Change matrix")
-        for strat, o, c, b in _blocks(matrix):
-            m = _means(b.rename(columns={"ToStateClassId": "To"}), "FromStateClassId", col="To", n_it=n_it)
-            m = m.reindex(index=classes, columns=classes).fillna(0.0)
-            m["Opening extent"] = m.sum(axis=1)
-            m.loc["Closing extent"] = m.sum(axis=0)
-            rows = [(k, k, 0) for k in classes] + [("Closing extent", "Closing extent", 0)]
-            sh.table(f"Ecosystem type change matrix, {o}-{c}{strat} (area units)",
-                     "Ecosystem types: opening (rows), closing (columns)", classes + ["Opening extent"], rows, m)
-
-    # Carbon stock account (Table 13.3)
-    if caccount is not None and not caccount.empty:
-        sh = _Sheet(wb, "Carbon stock account")
-        for strat, o, c, b in _blocks(caccount):
-            parts = [("all ecosystem carbon pools", b)] + [
-                (f"pool {g}", bg) for g, bg in b.groupby("StockGroupId", sort=True)]
-            for what, bb in parts:
-                sh.table(f"Carbon stock account, {o}-{c}{strat}: biocarbon in ecosystems, {what} "
-                         "(carbon units)", "Accounting entries", classes, template(sa.CARBON_ENTRIES),
-                         _means(bb, "Entry", n_it=n_it), total="Total")
-
-    # Supply tables
+    # Supply-table helpers
     svc = info.get("services")
     unit, group = {}, {}
     if svc is not None and not getattr(svc, "empty", True):
@@ -272,52 +248,101 @@ def write_workbook(path, tables: dict, info: dict):
             rows.append(("Total ecosystem services", "__total__", 0))
         return rows
 
-    periods = info.get("periods")
-    if not periods:
-        src = next((d for d in (extent, asset, caccount) if d is not None and not d.empty), None)
-        periods = [] if src is None else sorted(
-            {(int(o), int(c)) for o, c in src[["OpeningTimestep", "ClosingTimestep"]].itertuples(index=False)})
+    supply = []
     for df, monetary, name, tbl in ((phys, False, "Supply physical", "7.1a"), (mon, True, "Supply monetary", "9.1a")):
         if df is None or df.empty:
             continue
         what = (f"Ecosystem services supply table in monetary terms ({currency})" if monetary
                 else "Ecosystem services supply table in physical terms")
-        names = sorted(df["ServiceId"].dropna().unique())
         sdf = df.copy()
         if "StratumId" not in sdf.columns:
             sdf["StratumId"] = None
         sdf["_s"] = sdf["StratumId"].astype(object).where(sdf["StratumId"].notna(), "")
+        supply.append((sdf, monetary, name, tbl, what, sorted(df["ServiceId"].dropna().unique())))
 
-        def put(sh, title, part):
-            v = _means(part, "ServiceId", n_it=n_it)
-            if monetary:
-                v.loc["__total__"] = v.sum(axis=0)
-            sh.table(title, "Ecosystem services", classes, service_rows(names, monetary), v,
-                     total="Total supply by ecosystem assets",
-                     extra=None if monetary else ("Measurement unit", unit),
-                     fmt="#,##0" if monetary else "#,##0.00", width=22 if monetary else 16)
+    def put_supply(sh, title, part, monetary, names):
+        v = _means(part, "ServiceId", n_it=n_it)
+        if monetary:
+            v.loc["__total__"] = v.sum(axis=0)
+        sh.table(title, "Ecosystem services", classes, service_rows(names, monetary), v,
+                 total="Total supply by ecosystem assets",
+                 extra=None if monetary else ("Measurement unit", unit),
+                 fmt="#,##0" if monetary else "#,##0.00", width=22 if monetary else 16)
 
-        sh = _Sheet(wb, name)
-        for s_, part_s in sdf.groupby("_s", sort=True):
-            strat = f", {s_}" if s_ else ""
-            for o, c in periods:
-                part = part_s[(part_s.Timestep > o) & (part_s.Timestep <= c)]
-                if not part.empty:
-                    put(sh, f"{what}, {o}-{c}{strat} (sum of years {o + 1}-{c}; SEEA EA Table {tbl})", part)
+    def in_periods(df, sel):
+        if df is None or df.empty:
+            return df
+        key = list(zip(df["OpeningTimestep"].astype(int), df["ClosingTimestep"].astype(int)))
+        return df[[k in sel for k in key]]
+
+    def un_sheets(sel, suffix=""):
+        """UN-layout sheets for the accounting periods in sel."""
+        sel = set(sel)
+        ext, mat, cacc, ast = (in_periods(d, sel) for d in (extent, matrix, caccount, asset))
+
+        if ext is not None and not ext.empty:
+            sh = _Sheet(wb, "Extent account" + suffix)
+            for strat, o, c, b in _blocks(ext):
+                sh.table(f"Ecosystem extent account, {o}-{c}{strat} (area units)", "Accounting entries",
+                         classes, template(sa.EXTENT_ENTRIES), _means(b, "Entry", n_it=n_it), total="TOTAL")
+
+        if mat is not None and not mat.empty:
+            sh = _Sheet(wb, "Change matrix" + suffix)
+            for strat, o, c, b in _blocks(mat):
+                m = _means(b.rename(columns={"ToStateClassId": "To"}), "FromStateClassId", col="To", n_it=n_it)
+                m = m.reindex(index=classes, columns=classes).fillna(0.0)
+                m["Opening extent"] = m.sum(axis=1)
+                m.loc["Closing extent"] = m.sum(axis=0)
+                rows = [(k, k, 0) for k in classes] + [("Closing extent", "Closing extent", 0)]
+                sh.table(f"Ecosystem type change matrix, {o}-{c}{strat} (area units)",
+                         "Ecosystem types: opening (rows), closing (columns)", classes + ["Opening extent"], rows, m)
+
+        if cacc is not None and not cacc.empty:
+            sh = _Sheet(wb, "Carbon stock account" + suffix)
+            for strat, o, c, b in _blocks(cacc):
+                parts = [("all ecosystem carbon pools", b)] + [
+                    (f"pool {g}", bg) for g, bg in b.groupby("StockGroupId", sort=True)]
+                for what, bb in parts:
+                    sh.table(f"Carbon stock account, {o}-{c}{strat}: biocarbon in ecosystems, {what} "
+                             "(carbon units)", "Accounting entries", classes, template(sa.CARBON_ENTRIES),
+                             _means(bb, "Entry", n_it=n_it), total="Total")
+
+        for sdf, monetary, name, tbl, what, names in supply:
+            sh = _Sheet(wb, name + suffix)
+            for s_, part_s in sdf.groupby("_s", sort=True):
+                strat = f", {s_}" if s_ else ""
+                for o, c in sorted(sel):
+                    part = part_s[(part_s.Timestep > o) & (part_s.Timestep <= c)]
+                    if not part.empty:
+                        put_supply(sh, f"{what}, {o}-{c}{strat} (sum of years {o + 1}-{c}; SEEA EA Table {tbl})",
+                                   part, monetary, names)
+
+        if ast is not None and not ast.empty:
+            drop = () if (asset.loc[asset.Entry == sa.OTHER_VOLUME, "Amount"].abs() > 1e-9).any() else (sa.OTHER_VOLUME,)
+            sh = _Sheet(wb, "Asset account" + suffix)
+            for strat, o, c, b in _blocks(ast):
+                sh.table(f"Monetary ecosystem asset account, {o}-{c}{strat} ({currency})", "Accounting entries",
+                         classes, template(sa.ASSET_ENTRIES, drop=drop), _means(b, "Entry", n_it=n_it),
+                         total="TOTAL", fmt="#,##0", width=22)
+
+    periods = info.get("periods")
+    annual_periods = info.get("annual_periods") or []
+    if not periods and not annual_periods:
+        src = next((d for d in (extent, asset, caccount) if d is not None and not d.empty), None)
+        periods = [] if src is None else sorted(
+            {(int(o), int(c)) for o, c in src[["OpeningTimestep", "ClosingTimestep"]].itertuples(index=False)})
+    if periods:
+        un_sheets(periods)
+    if annual_periods:
+        # with custom periods, annual accounts get their own sheets; alone, they use the main ones
+        un_sheets(annual_periods, " (annual)" if periods else "")
+
+    for sdf, monetary, name, tbl, what, names in supply:
         sh = _Sheet(wb, f"{name} by year")
         for s_, part_s in sdf.groupby("_s", sort=True):
             strat = f", {s_}" if s_ else ""
             for t, part in part_s.groupby("Timestep", sort=True):
-                put(sh, f"{what}, {int(t)}{strat}", part)
-
-    # Monetary asset account (Table 10.1 / AI.11)
-    if asset is not None and not asset.empty:
-        drop = () if (asset.loc[asset.Entry == sa.OTHER_VOLUME, "Amount"].abs() > 1e-9).any() else (sa.OTHER_VOLUME,)
-        sh = _Sheet(wb, "Asset account")
-        for strat, o, c, b in _blocks(asset):
-            sh.table(f"Monetary ecosystem asset account, {o}-{c}{strat} ({currency})", "Accounting entries",
-                     classes, template(sa.ASSET_ENTRIES, drop=drop), _means(b, "Entry", n_it=n_it),
-                     total="TOTAL", fmt="#,##0", width=22)
+                put_supply(sh, f"{what}, {int(t)}{strat}", part, monetary, names)
 
     # SEEA-Sim detail and raw tables (plain pandas layout)
     detail = []

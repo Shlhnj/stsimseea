@@ -242,6 +242,72 @@ def test_annual_asset_value_matches_account():
     assert ann[ann.Timestep == 2015].ServiceValue.isna().all()
 
 
+def test_accounting_periods():
+    ts = range(2022, 2027)   # run 2022-2026
+    assert sa.accounting_periods([], ts) == ([(2022, 2026)], [])
+    assert sa.accounting_periods([(2022, 2024)], ts) == ([(2022, 2024)], [])
+    # annual periods stop a year before the run ends: the 2025 closing is valued with 2026 flows
+    yearly = [(2022, 2023), (2023, 2024), (2024, 2025)]
+    assert sa.accounting_periods([], ts, annual=True) == ([], yearly)
+    assert sa.accounting_periods([(2024, 2026), (2022, 2024)], ts, annual=True) == (
+        [(2022, 2024), (2024, 2026)], yearly)
+    assert sa.accounting_periods([], [2022, 2023], annual=True) == ([], [(2022, 2023)])
+    try:
+        sa.accounting_periods([(2024, 2022)], ts)
+        assert False, "closing before opening must fail"
+    except sa.AccountError:
+        pass
+
+
+def test_workbook_custom_and_annual_sheets(tmp_path=None):
+    import tempfile
+    from openpyxl import load_workbook
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+    import seea_outputs as so
+    custom, yearly = sa.accounting_periods([(2015, 2018), (2018, 2022)], STATE.Timestep.unique(), annual=True)
+    periods = sorted(set(custom) | set(yearly))
+    sup = sa.service_supply(STATE, STOCK, FLOW, RULES, False)
+    ptbl = sa.price_table(PRICES, sup.ServiceId.unique(), sorted(set(sup.Timestep) | {o for o, _ in periods}))
+    comp = sa.extent_components(STATE, TRANS, periods, TTC, False)
+    tables = {"OutputExtent": sa.extent_account(comp),
+              "OutputChangeMatrix": sa.change_matrix(STATE, TRANS, periods, TTC, False)[0],
+              "OutputServiceSupply": sup, "OutputServiceValue": sa.service_value(sup, ptbl),
+              "OutputAssetAccount": sa.asset_account(comp, STATE, sup, ptbl, VAL, False),
+              "OutputAssetValue": sa.annual_values(STATE, sup, ptbl, VAL, False)}
+    with tempfile.TemporaryDirectory() as d:
+        fn = os.path.join(d, "wb.xlsx")
+        so.write_workbook(fn, tables, {"scenario": "t", "iterations": 2, "periods": custom,
+                                       "annual_periods": yearly})
+        wb = load_workbook(fn)
+        names = wb.sheetnames
+        for base in ("Extent account", "Change matrix", "Supply monetary", "Asset account"):
+            assert base in names and f"{base} (annual)" in names, base
+
+        def titles(sheet):
+            return [c.value for c in wb[sheet]["A"] if isinstance(c.value, str) and c.value.startswith("Monetary")]
+        assert len(titles("Asset account")) == 2
+        assert len(titles("Asset account (annual)")) == len(yearly)
+        assert "2015-2018" in titles("Asset account")[0]
+        # annual only: main sheets, no '(annual)' sheets
+        fn2 = os.path.join(d, "wb2.xlsx")
+        so.write_workbook(fn2, tables, {"scenario": "t", "iterations": 2, "periods": [],
+                                        "annual_periods": yearly})
+        n2 = load_workbook(fn2).sheetnames
+        assert "Asset account" in n2 and not any("(annual)" in n for n in n2)
+
+
+def test_annual_closings_use_next_year_flows():
+    """Every annual closing has a following year in the run, so no fallback message."""
+    custom, yearly = sa.accounting_periods([], STATE.Timestep.unique(), annual=True)
+    assert yearly[-1][1] == int(STATE.Timestep.max()) - 1
+    sup = sa.service_supply(STATE, STOCK, FLOW, RULES, False)
+    ptbl = sa.price_table(PRICES, sup.ServiceId.unique(), sorted(set(sup.Timestep) | {o for o, _ in yearly}))
+    comp = sa.extent_components(STATE, TRANS, yearly, TTC, False)
+    logs = []
+    sa.asset_account(comp, STATE, sup, ptbl, VAL, False, log=logs.append)
+    assert not any("no year" in m for m in logs), logs
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

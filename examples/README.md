@@ -14,7 +14,7 @@ All files are in `demak/`.
 | `demak/scenario/stsim_StockTypeGroupMembership_additions.csv` | Scenario (ST-Sim) | Puts each stock type in its SEEA group |
 | `demak/scenario/stsim_FlowTypeGroupMembership_additions.csv` | Scenario (ST-Sim) | Puts the flow types in the two SEEA flow groups |
 | `demak/scenario/stsim_OutputOptions_required.csv` | Scenario (ST-Sim) | Turns on transitions-by-state-class output every timestep |
-| `demak/scenario/stsimseea_Options.csv` | Scenario | Whole landscape (no stratum split), currency label |
+| `demak/scenario/stsimseea_Options.csv` | Scenario | Whole landscape (no stratum split), currency label, value maps on, annual accounts off |
 | `demak/scenario/stsimseea_AccountingPeriod.csv` | Scenario | 2015 to 2020 and 2020 to 2022 |
 | `demak/scenario/stsimseea_TransitionTypeClass.csv` | Scenario | 10 human conversions Managed, 10 natural processes Unmanaged |
 | `demak/scenario/stsimseea_CarbonStockGroup.csv` | Scenario | AGB, BGB, Soil = ecosystem pools; Atmosphere, Water, Buried = external |
@@ -27,7 +27,7 @@ All files are in `demak/`.
 
 ## Use with the JEM inputs
 
-`build_jem_seeasim_library.ipynb` (Colab) writes the `demak/` files into the JEM inputs folder on Drive as `4_seeasim/`, adds the `stsimseea-1-0-5.ssimpkg` package file to it, and adds a few lines to `build_and_test.py` so that it loads `4_seeasim/` when the folder is there. It also checks every name against that folder's ST-Sim tables. It does not need SyncroSim.
+`build_jem_seeasim_library.ipynb` (Colab) writes the `demak/` files into the JEM inputs folder on Drive as `4_seeasim/`, adds the `stsimseea-1-1-0.ssimpkg` package file to it, and adds a few lines to `build_and_test.py` so that it loads `4_seeasim/` when the folder is there. It also checks every name against that folder's ST-Sim tables. It does not need SyncroSim.
 
 Then, on the laptop, in the JEM folder:
 

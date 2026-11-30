@@ -143,12 +143,12 @@ def main():
                                       "StateClassId", "EndStateClassId", "Amount"])
 
     per = read(scn, f"{PKG}_AccountingPeriod")
-    periods = ([(int(r.OpeningTimestep), int(r.ClosingTimestep)) for r in per.itertuples()]
-               if not per.empty else sa.default_periods(state))
-    for o, c in periods:
-        if c <= o:
-            raise sa.AccountError(f"Accounting period {o}-{c}: closing must be after opening.")
-    say(f"SEEA-Sim: periods {periods}; iterations {state['Iteration'].nunique()}; by stratum = {by_stratum}")
+    custom = [(r.OpeningTimestep, r.ClosingTimestep) for r in per.itertuples()] if not per.empty else []
+    custom, yearly = sa.accounting_periods(custom, state["Timestep"].unique(),
+                                           flag(opts, "AnnualAccounts", False))
+    periods = sorted(set(custom) | set(yearly))
+    say(f"SEEA-Sim: periods {custom}" + (f" + annual {yearly[0][0]}-{yearly[-1][1]}" if yearly else "")
+        + f"; iterations {state['Iteration'].nunique()}; by stratum = {by_stratum}")
 
     ttc = read(scn, f"{PKG}_TransitionTypeClass")
     tt_class = ({r.TransitionTypeId: sa.list_value(r.ChangeType, sa.CHANGE_TYPES, "change type")
@@ -277,7 +277,8 @@ def main():
         fn = os.path.join(temp_folder("SEEASimWorkbook"), f"SEEA-Sim_accounts_scenario{scn.sid}.xlsx")
         so.write_workbook(fn, tables, {"scenario": f"{scn.name} (scenario {scn.sid})", "version": version(),
                                        "iterations": state["Iteration"].nunique(), "currency": currency,
-                                       "services": services(scn), "periods": periods})
+                                       "services": services(scn), "periods": custom,
+                                       "annual_periods": yearly})
         save(scn, "OutputWorkbook", pd.DataFrame({"File": [fn]}), ["File"])
         say("SEEA-Sim: Excel workbook saved (Results > SEEA-Sim Workbook)")
     except Exception as e:

@@ -1,13 +1,8 @@
 # SEEA-Sim (`stsimseea`)
 
-[![Static Badge](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.21097277-purple)](https://doi.org/10.5281/zenodo.24619871)
-![GitHub Release](https://img.shields.io/github/v/release/Shlhnj/stsimseea?color=fff000)
-![GitHub License](https://img.shields.io/github/license/Shlhnj/stsimseea)
-![GitHub repo size](https://img.shields.io/github/repo-size/Shlhnj/stsimseea)
-
 A SyncroSim add-on that turns ST-Sim output into SEEA Ecosystem Accounting (UN 2024) tables. It runs after ST-Sim in the same scenario, so every scenario and iteration gets its own set of accounts.
 
-Version 1.0.5. It is written for **SyncroSim 3.1.14+ and ST-Sim 4.5.4** and has been run in SyncroSim Studio 3.2.0 with ST-Sim 4.5.4. The accounting is done in this package; it no longer depends on `strategicc`.
+Version 1.1.0. It is written for **SyncroSim 3.1.14+ and ST-Sim 4.5.4** and has been run in SyncroSim Studio 3.2.0 with ST-Sim 4.5.4. The accounting is done in this package; it no longer depends on `strategicc`.
 
 ## What it produces
 
@@ -34,7 +29,7 @@ All outputs are per iteration. Accounts are reported per accounting period, opti
 
 ## Install
 
-1. In SyncroSim Studio: **File > Local Packages > Install from File**, and choose `stsimseea-1-0-5.ssimpkg` (from the release, or build it with `python build_ssimpkg.py`, which writes it to `dist/`).
+1. In SyncroSim Studio: **File > Local Packages > Install from File**, and choose `stsimseea-1-1-0.ssimpkg` (from the release, or build it with `python build_ssimpkg.py`, which writes it to `dist/`).
 2. The transformer runs in its own conda environment, `stsimseea.yml` (pandas, numpy, pysyncrosim, rasterio, openpyxl). Turn on conda in **File > Settings > Conda** if it isn't already, and turn on **Use conda** in the library (**Library properties > System > Options > General**). Without it the accounts are still made, but not the workbook or the value maps.
 3. In the library, add `stsimseea` to the library's packages.
 
@@ -56,8 +51,8 @@ All outputs are per iteration. Accounts are reported per accounting period, opti
 
 | Datasheet | What to enter |
 |---|---|
-| Options | Report by primary stratum (yes/no), currency label, write value maps (yes/no, default yes) |
-| Accounting Periods | Opening and closing timestep of each period. Empty = whole run as one period |
+| Options | Report by primary stratum (yes/no), currency label, write value maps (yes/no, default yes), annual accounts (yes/no, default no) |
+| Accounting Periods (custom) | Opening and closing timestep of each custom period (e.g. a 5-year plan review). Empty and annual accounts off = whole run as one period |
 | Transition Type Classification | Each transition type as Managed, Unmanaged or Catastrophic. Unlisted types count as Unmanaged (logged). Catastrophic counts as unmanaged in the extent account and as catastrophic losses in the asset account |
 | Carbon Stock Groups | Stock groups and their role: Ecosystem pool, Atmosphere, Water, Long-term burial, Other external. Pools must not overlap (list AGB, BGB, Soil, not also a Total group) |
 | Carbon Flow Groups | Flow groups that together hold every carbon flow exactly once. `stsim_OutputFlow` repeats a flow for every group it belongs to, so overlapping groups would double count; the transformer stops if it finds overlap. Empty = use ST-Sim's automatic per-type groups |
@@ -107,7 +102,12 @@ Run the tests with `python -m pytest tests -q`.
 
 ## Yearly accounts
 
-Every account is compiled per accounting period. For yearly accounts, enter one period per year in **Accounting Periods** (e.g. 2022-2023, 2023-2024, ...); the value maps then follow, one per year. Asset value maps and the Ecosystem Value by Year table use the same rule as the asset account (supply per area of the next year at this year's prices), so the asset value of a year equals the closing of the period ending there and the opening of the period starting there. The service value map of the first year, which has no flows of its own, uses the next year's.
+Every account is compiled per accounting period. Turn on **Options > Annual accounts** to add one period per year (t to t+1) to the custom periods of **Accounting Periods (custom)**. The annual series stops one year before the run ends (a run to 2032 gives annual periods up to 2030-2031), because a closing value uses the flows of the following year; the last annual closing then equals the closing of a custom period ending in the same year. One run then gives both: the workbook shows the custom periods in the main sheets (Extent account, Change matrix, Carbon stock account, Supply, Asset account) and the yearly ones in the same sheets marked "(annual)". With the custom table empty, the yearly accounts use the main sheets. The value maps follow every period boundary, so annual accounts give one map per year. Asset value maps and the Ecosystem Value by Year table use the same rule as the asset account (supply per area of the next year at this year's prices), so the asset value of a year equals the closing of the period ending there and the opening of the period starting there. The service value map of the first year, which has no flows of its own, uses the next year's.
+
+## Changes in 1.1.0
+
+- New option **Annual accounts** (Options): one accounting period per year of the run (up to the year before the last, so every annual closing is valued with next-year flows), in addition to the custom periods of Accounting Periods, which is now labelled "(custom)". The workbook puts the annual accounts in "(annual)" sheets next to the custom-period sheets.
+- Schema change (new Options column), applied by `src/updates/update-1.1.xml` through SyncroSim's XML update provider. To move a library made with 1.0.x: install 1.1.0, open the library, go to **Library properties > Packages**, select stsimseea, click **Change...**, choose 1.1.0 and confirm. Studio restarts; open the library again and click **Apply** in the Update Library dialog. The update cannot be undone, so back up the library first. New libraries made with 1.1.0 need no update.
 
 ## Changes in 1.0.5
 
